@@ -46,6 +46,11 @@ export const APP_SHORTCUTS: ShortcutDef[] = [
     config: mod('B', { shift: true, scope: 'app' }),
     descriptionKey: 'keyboard.shortcuts.panel.toggleBoth',
   },
+  {
+    id: 'panel.focusFiles',
+    config: mod('E', { scope: 'app', allowInInput: true }),
+    descriptionKey: 'keyboard.shortcuts.panel.focusFiles',
+  },
 
   // Scene quick-open — jump to a named scene from anywhere
   {
@@ -69,6 +74,16 @@ export const APP_SHORTCUTS: ShortcutDef[] = [
     id: 'scene.openTerminal',
     config: mod('`', { shift: true, scope: 'app', allowInInput: true }),
     descriptionKey: 'keyboard.shortcuts.scene.openTerminal',
+  },
+  {
+    id: 'terminal.new',
+    config: mod('J', { scope: 'app', allowInInput: true }),
+    descriptionKey: 'keyboard.shortcuts.terminal.new',
+  },
+  {
+    id: 'context.new',
+    config: mod('T', { scope: 'app', allowInInput: true }),
+    descriptionKey: 'keyboard.shortcuts.context.new',
   },
 
 ];

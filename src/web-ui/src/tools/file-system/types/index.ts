@@ -18,6 +18,25 @@ export interface FileSystemNode {
   hasFixResult?: boolean;
 }
 
+/** Git change kind used to color file-tree entries. */
+export type FileGitStatus =
+  | 'conflict'
+  | 'deleted'
+  | 'added'
+  | 'renamed'
+  | 'modified'
+  | 'untracked';
+
+/** Higher priority wins when a path (or directory) has several change kinds. */
+export const FILE_GIT_STATUS_PRIORITY: Record<FileGitStatus, number> = {
+  conflict: 6,
+  deleted: 5,
+  added: 4,
+  renamed: 3,
+  modified: 2,
+  untracked: 1,
+};
+
 
 export interface FileExplorerProps {
   fileTree: FileSystemNode[];
@@ -44,6 +63,9 @@ export interface FileExplorerProps {
   onCancelRename?: () => void;
   
   workspacePath?: string;
+  
+  /** Git status keyed by workspace-relative path; directory entries inherit an aggregate status. */
+  gitStatusByPath?: Map<string, FileGitStatus>;
   
   onNewFile?: (data: { parentPath: string }) => void;
   onNewFolder?: (data: { parentPath: string }) => void;

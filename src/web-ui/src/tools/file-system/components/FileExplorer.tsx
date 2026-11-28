@@ -5,6 +5,7 @@ import { FilePlus, FolderPlus } from 'lucide-react';
 import { VirtualFileTree } from './VirtualFileTree';
 import { FileExplorerProps, FileSystemNode, FlatFileNode } from '../types';
 import { flattenFileTree } from '../utils/treeFlattening';
+import { aggregateFileGitStatus, normalizeWorkspaceRelativePath } from '../utils/fileGitStatus';
 import { getNewItemParentPath } from '../utils/getNewItemParentPath';
 import { i18nService, useI18n } from '@/infrastructure/i18n';
 import { expandedFoldersContains, pathsEquivalentFs } from '@/shared/utils/pathUtils';
@@ -62,6 +63,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   loadingPaths = new Set(),
   onNodeExpand: externalOnNodeExpand,
   workspacePath,
+  gitStatusByPath,
   onNewFile,
   onNewFolder,
   onRefresh,
@@ -111,6 +113,12 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     return flattenFileTree(filteredFileTree, expandedFolders, loadingPaths);
   }, [filteredFileTree, expandedFolders, loadingPaths]);
 
+  // Directories inherit the highest-priority status among their descendants.
+  const gitStatusForPath = useMemo(
+    () => aggregateFileGitStatus(gitStatusByPath ?? new Map(), workspacePath),
+    [gitStatusByPath, workspacePath],
+  );
+
   // Keep hooks before any early returns (React Hooks rules).
   const containerRef = useRef<HTMLDivElement>(null);
   
@@ -120,8 +128,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   }, [expandedFolders, setExpandedState]);
 
   const renderNodeContent = useCallback((node: FileSystemNode, _level: number) => {
+    const gitStatus = gitStatusForPath?.get(normalizeWorkspaceRelativePath(node.path, workspacePath));
     return (
-      <div className="openbitfun-file-explorer__node-wrapper">
+      <div className="openbitfun-file-explorer__node-wrapper" data-git-status={gitStatus}>
         <OverflowText className={`openbitfun-file-explorer__node-name ${node.isCompressed ? 'openbitfun-file-explorer__compressed-path' : ''}`}>
           {node.name}
         </OverflowText>
@@ -139,7 +148,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         )}
       </div>
     );
-  }, [showFileSize, showLastModified]);
+  }, [showFileSize, showLastModified, gitStatusForPath, workspacePath]);
 
   const [isToolbarVisible, setIsToolbarVisible] = useState(false);
   const [isFocused, setIsFocused] = useState(false);

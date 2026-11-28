@@ -288,7 +288,8 @@
     "shortcuts": {
       "panel": {
         "toggleLeft": "Expand or collapse left navigation",
-        "toggleBoth": "Collapse All Panels"
+        "toggleBoth": "Collapse All Panels",
+        "focusFiles": "Open current project files"
       },
       "nav": {
         "toggleSearch": "Open global search"
@@ -300,6 +301,12 @@
         "openGit": "Open Git",
         "openSettings": "Open Settings",
         "openTerminal": "Open Terminal"
+      },
+      "terminal": {
+        "new": "Create new terminal session"
+      },
+      "context": {
+        "new": "Smart create (new terminal in a shell, otherwise new session)"
       },
       "canvas": {
         "missionControl": "Mission Control",

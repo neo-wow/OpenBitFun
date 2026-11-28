@@ -288,7 +288,8 @@
     "shortcuts": {
       "panel": {
         "toggleLeft": "展開/收起左側導航區域",
-        "toggleBoth": "摺疊所有面板"
+        "toggleBoth": "摺疊所有面板",
+        "focusFiles": "開啟目前專案檔案目錄"
       },
       "nav": {
         "toggleSearch": "開啟全域搜尋"
@@ -300,6 +301,12 @@
         "openGit": "開啟 Git",
         "openSettings": "開啟設置",
         "openTerminal": "開啟終端"
+      },
+      "terminal": {
+        "new": "新增終端工作階段"
+      },
+      "context": {
+        "new": "智慧新增（終端中新增終端，否則新增工作階段）"
       },
       "canvas": {
         "missionControl": "全景模式",

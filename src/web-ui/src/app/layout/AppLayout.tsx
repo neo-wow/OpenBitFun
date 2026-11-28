@@ -35,6 +35,7 @@ import { createLogger } from '@/shared/utils/logger';
 import { DailyAppUpdateGate } from '@/infrastructure/update';
 import { useI18n } from '@/infrastructure/i18n';
 import { WorkspaceKind } from '@/shared/types';
+import { useNavSceneStore } from '@/app/stores/navSceneStore';
 import { SSHContext } from '@/features/ssh-remote/SSHRemoteContext';
 import { shortcutManager, parseStoredKeybindings } from '@/infrastructure/services/ShortcutManager';
 import { isMacOSDesktopRuntime } from '@/infrastructure/runtime';
@@ -503,7 +504,17 @@ const AppLayout: React.FC<AppLayoutProps> = ({ className = '' }) => {
   // Handle switch-to-files-panel event
   React.useEffect(() => {
     const handleSwitchToFilesPanel = () => {
+      // mod+E toggles the left nav between the file view and the main nav, so
+      // the same key can return from the file tree to the session list.
+      const navState = useNavSceneStore.getState();
+      if (navState.showSceneNav && navState.navSceneId === 'file-viewer') {
+        navState.goBack();
+        return;
+      }
       switchLeftPanelTab('files');
+      if (currentWorkspace?.id) {
+        navState.openWorkspaceResources(currentWorkspace.id);
+      }
       if (state.layout.leftPanelCollapsed) toggleLeftPanel();
       if (state.layout.rightPanelCollapsed && !isStandaloneSettingsActive()) {
         setTimeout(toggleAvailableRightPanel, 100);
@@ -512,7 +523,7 @@ const AppLayout: React.FC<AppLayoutProps> = ({ className = '' }) => {
 
     window.addEventListener('switch-to-files-panel', handleSwitchToFilesPanel);
     return () => window.removeEventListener('switch-to-files-panel', handleSwitchToFilesPanel);
-  }, [state.layout.leftPanelCollapsed, state.layout.rightPanelCollapsed, switchLeftPanelTab, toggleLeftPanel, toggleAvailableRightPanel]);
+  }, [state.layout.leftPanelCollapsed, state.layout.rightPanelCollapsed, currentWorkspace?.id, switchLeftPanelTab, toggleLeftPanel, toggleAvailableRightPanel]);
 
   // Toolbar send message
   React.useEffect(() => {
@@ -538,6 +549,14 @@ const AppLayout: React.FC<AppLayoutProps> = ({ className = '' }) => {
     { key: 'B', ctrl: true, scope: 'app' },
     () => toggleLeftPanel(),
     { priority: 5, description: 'keyboard.shortcuts.panel.toggleLeft' }
+  );
+
+  // Focus files panel: mod+E — switch to the file tab and expand the sidebar.
+  useShortcut(
+    'panel.focusFiles',
+    { key: 'E', ctrl: true, scope: 'app', allowInInput: true },
+    () => window.dispatchEvent(new CustomEvent('switch-to-files-panel')),
+    { priority: 5, description: 'keyboard.shortcuts.panel.focusFiles' }
   );
 
   // Collapse/expand both panels: mod+Shift+B

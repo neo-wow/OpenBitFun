@@ -77,4 +77,32 @@ export function useGlobalSceneShortcuts(): void {
     () => openSceneById('terminal'),
     { priority: 10, description: 'keyboard.shortcuts.scene.openTerminal' }
   );
+
+  // Create a fresh terminal session: mod+J. TerminalActionBridge is mounted
+  // globally in WorkspaceBody, so this works from any scene.
+  useShortcut(
+    'terminal.new',
+    { key: 'J', ctrl: true, scope: 'app', allowInInput: true },
+    () => window.dispatchEvent(new CustomEvent('terminal-create-requested')),
+    { priority: 10, description: 'keyboard.shortcuts.terminal.new' }
+  );
+
+  // Context-aware create: mod+T. When focus is inside a terminal, create a new
+  // terminal in the current panel; otherwise create a new session in the current
+  // pane. Both reuse the existing creation events so placement follows the
+  // current panel/pane rather than a hard-coded target.
+  useShortcut(
+    'context.new',
+    { key: 'T', ctrl: true, scope: 'app', allowInInput: true },
+    (event) => {
+      const inTerminal = event.target instanceof Element
+        && Boolean(event.target.closest('[data-shortcut-scope="terminal"]'));
+      if (inTerminal) {
+        window.dispatchEvent(new CustomEvent('terminal-create-requested'));
+      } else {
+        window.dispatchEvent(new CustomEvent('toolbar-create-session'));
+      }
+    },
+    { priority: 10, description: 'keyboard.shortcuts.context.new' }
+  );
 }

@@ -426,6 +426,33 @@ $_indent-width: 8px;
   font-style: italic;
 }
 
+// Git change status on file-tree entries (directories use the highest-priority
+// status of their descendants).
+.openbitfun-file-explorer__node-wrapper[data-git-status] .openbitfun-file-explorer__node-name {
+  font-weight: var(--openbitfun-type-label-selected-font-weight);
+}
+
+.openbitfun-file-explorer__node-wrapper[data-git-status='modified'] .openbitfun-file-explorer__node-name {
+  color: var(--openbitfun-color-status-warning-content);
+}
+
+.openbitfun-file-explorer__node-wrapper[data-git-status='added'] .openbitfun-file-explorer__node-name {
+  color: var(--openbitfun-color-status-success-content);
+}
+
+.openbitfun-file-explorer__node-wrapper[data-git-status='deleted'] .openbitfun-file-explorer__node-name,
+.openbitfun-file-explorer__node-wrapper[data-git-status='conflict'] .openbitfun-file-explorer__node-name {
+  color: var(--openbitfun-color-status-danger-content);
+}
+
+.openbitfun-file-explorer__node-wrapper[data-git-status='renamed'] .openbitfun-file-explorer__node-name {
+  color: var(--openbitfun-color-status-info-content);
+}
+
+.openbitfun-file-explorer__node-wrapper[data-git-status='untracked'] .openbitfun-file-explorer__node-name {
+  color: var(--openbitfun-color-accent-default);
+}
+
 @media (max-width: 767px) {
   .openbitfun-file-explorer__node-content {
     padding: 6px $_node-padding-x;

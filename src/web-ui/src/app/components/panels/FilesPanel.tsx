@@ -18,6 +18,7 @@ import {
 import { useExplorerSearch } from '@/tools/file-explorer';
 import { planFileTreeReveal } from '@/tools/file-system/utils/fileTreeReveal';
 import { useFileWatchStatus } from '@/tools/file-system/hooks/useFileWatchStatus';
+import { useWorkspaceGitStatus } from '@/tools/git/hooks/useWorkspaceGitStatus';
 import { FileWatchStatusNotice } from '@/tools/file-system/components/FileWatchStatusNotice';
 
 import { useI18n } from '@/infrastructure/i18n/hooks/useI18n';
@@ -163,6 +164,11 @@ const FilesPanel: React.FC<FilesPanelProps> = ({
   const lastFocusRefreshAtRef = useRef<number>(0);
   const [internalViewMode, setInternalViewMode] = useState<'tree' | 'search'>('tree');
   const viewMode = externalViewMode !== undefined ? externalViewMode : internalViewMode;
+  const gitStatusByPath = useWorkspaceGitStatus({
+    workspaceId: currentWorkspaceId,
+    workspacePath: ownerRoot,
+    isActive: viewMode === 'tree',
+  });
   const isRemoteCurrentWorkspace = Boolean(
     currentWorkspace && isRemoteWorkspace(currentWorkspace)
   );
@@ -1295,6 +1301,7 @@ const FilesPanel: React.FC<FilesPanelProps> = ({
               onRename={handleExecuteRename}
               onCancelRename={handleCancelRename}
               workspacePath={workspacePath}
+              gitStatusByPath={gitStatusByPath}
               onNewFile={handleNewFile}
               onNewFolder={handleNewFolder}
               onRefresh={() => loadFileTree(workspacePath || '', false)}

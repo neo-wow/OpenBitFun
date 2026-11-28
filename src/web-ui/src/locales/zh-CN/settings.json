@@ -288,7 +288,8 @@
     "shortcuts": {
       "panel": {
         "toggleLeft": "展开/收起左侧导航区域",
-        "toggleBoth": "折叠所有面板"
+        "toggleBoth": "折叠所有面板",
+        "focusFiles": "打开当前项目文件目录"
       },
       "nav": {
         "toggleSearch": "打开全局搜索"
@@ -300,6 +301,12 @@
         "openGit": "打开 Git",
         "openSettings": "打开设置",
         "openTerminal": "打开终端"
+      },
+      "terminal": {
+        "new": "新增终端会话"
+      },
+      "context": {
+        "new": "智能新建（终端中建终端，否则建会话）"
       },
       "canvas": {
         "missionControl": "全景模式",
