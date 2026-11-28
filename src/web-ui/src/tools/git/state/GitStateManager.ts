@@ -1142,12 +1142,15 @@ export class GitStateManager {
       if (connectionId && this.pollingConnections.has(connectionId)) continue;
       if (connectionId) this.pollingConnections.add(connectionId);
       // Invalidate the basic-layer timestamp so the non-forced refresh below
-      // bypasses the Infinity TTL and actually hits Git. We only invalidate
-      // `basic` — status/detailed keep their longer TTLs and are refreshed
-      // on demand or by user-driven events, not by this tick.
-      this.invalidateCache(scope, ['basic']);
+      // bypasses the Infinity TTL and actually hits Git. Local repositories
+      // with an active status subscriber also refresh status, so file edits
+      // made outside the app update the explorer colors. Remote workspaces
+      // stay on basic-only to avoid a full status read over the wire.
+      const refreshStatus = !connectionId && this.hasStatusSubscriber(repoKey);
+      const layers: GitStateLayer[] = refreshStatus ? ['basic', 'status'] : ['basic'];
+      this.invalidateCache(scope, layers);
       this.refresh(scope, {
-        layers: ['basic'],
+        layers,
         reason: 'interval',
         silent: true,
       }).catch(() => {
@@ -1156,6 +1159,18 @@ export class GitStateManager {
         if (connectionId) this.pollingConnections.delete(connectionId);
       });
     }
+  }
+
+  /** Whether any active subscriber needs the status layer for this repo. */
+  private hasStatusSubscriber(repoKey: string): boolean {
+    const entries = this.subscribers.get(repoKey);
+    if (!entries) return false;
+    for (const entry of entries) {
+      // Only an explicit status demand opts this repo into the heavier poll;
+      // an unfiltered passive subscriber must stay IO-free.
+      if (entry.options.layers?.includes('status')) return true;
+    }
+    return false;
   }
 
   // -------------------------------------------------------------------------

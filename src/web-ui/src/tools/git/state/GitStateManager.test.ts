@@ -192,6 +192,36 @@ describe('GitStateManager refresh performance guards', () => {
     expect(gitApiMocks.getRepositoryBasic).toHaveBeenCalledTimes(1);
   });
 
+  it('polls the status layer for active local status subscribers after external edits', async () => {
+    const seen = vi.fn();
+    manager.subscribe(repositoryPath, seen, { layers: ['status'] });
+    manager.registerPolling(repositoryPath);
+
+    // First poll must pick up the status layer (fails before the fix: basic only).
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(gitApiMocks.getStatus).toHaveBeenCalledTimes(1);
+
+    // Simulate an external file edit: git now reports one modified file.
+    gitApiMocks.getStatus.mockResolvedValueOnce({
+      staged: [],
+      unstaged: [{ path: 'src/apps/desktop/AGENTS-CN.md', status: 'M' }],
+      untracked: [],
+      conflicts: [],
+      current_branch: 'main',
+      ahead: 0,
+      behind: 0,
+    });
+    seen.mockClear();
+
+    // The next eligible poll (100ms debounce + 2s throttle) re-reads status.
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(gitApiMocks.getStatus).toHaveBeenCalledTimes(2);
+    expect(seen).toHaveBeenCalled();
+    expect(seen.mock.lastCall?.[0].unstaged).toEqual([
+      { path: 'src/apps/desktop/AGENTS-CN.md', status: 'M' },
+    ]);
+  });
+
   it('polls active SSH workspaces slowly and never broadcasts unchanged results', async () => {
     workspaceCatalog.set('workspace-1', { workspaceKind: 'remote', connectionId: 'ssh-a' });
     workspaceCatalog.set('workspace-2', { workspaceKind: 'remote', connectionId: 'ssh-b' });
