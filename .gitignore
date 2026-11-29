@@ -154,3 +154,10 @@ AGENTS.override.md
 /src/crates/assembly/core/builtin_skills/visualize/authoring/
 
 /.visualize-runtime/
+
+# Fork nightly sync / build local state
+/.installed-head
+/.upstream-sync.log
+/.build-install.log
+/.vpn-lease.json
+/notify.config.json

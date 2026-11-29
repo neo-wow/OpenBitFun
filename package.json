@@ -161,7 +161,11 @@
     "e2e:test:perf:debug": "cross-env OPENBITFUN_E2E_APP_MODE=debug E2E_LOG_LEVEL=warn pnpm --dir tests/e2e run test:perf",
     "e2e:test:perf:release-fast": "cross-env OPENBITFUN_E2E_APP_MODE=release-fast E2E_LOG_LEVEL=warn pnpm --dir tests/e2e run test:perf",
     "e2e:test:perf:startup-stability:release-fast": "cross-env OPENBITFUN_E2E_APP_MODE=release-fast E2E_LOG_LEVEL=warn node tests/e2e/scripts/run-startup-stability.mjs",
-    "e2e:test:perf:long-session-interactions:release-fast": "cross-env OPENBITFUN_E2E_APP_MODE=release-fast E2E_LOG_LEVEL=warn node tests/e2e/scripts/run-long-session-interaction-matrix.mjs"
+    "e2e:test:perf:long-session-interactions:release-fast": "cross-env OPENBITFUN_E2E_APP_MODE=release-fast E2E_LOG_LEVEL=warn node tests/e2e/scripts/run-long-session-interaction-matrix.mjs",
+    "sync-upstream": "node scripts/fork-sync/sync-upstream.mjs",
+    "verify-customizations": "node scripts/fork-sync/verify-customizations.mjs",
+    "build:install": "node scripts/fork-sync/build-install.mjs",
+    "nightly": "node scripts/fork-sync/nightly.mjs"
   },
   "devDependencies": {
     "@noble/hashes": "^2.0.1",
