@@ -296,9 +296,62 @@ impl PathManager {
         self.user_data_dir().join("agent-runtime").join("ownership")
     }
 
-    /// Get user memory workspace root directory: ~/.openbitfun/memories/
+    /// Get external git-dir used to compute Phase 2 memory workspace diffs without
+    /// creating or deleting `.git` inside `memories_root_dir()`.
+    pub fn memories_baseline_git_dir(&self) -> PathBuf {
+        self.user_data_dir()
+            .join("memories")
+            .join("workspace-baseline.git")
+    }
+
+    /// Pointer file allowing GUI launches (which do not inherit shell env) to
+    /// redirect `memories_root_dir()` to an external directory such as a Git-synced
+    /// Obsidian vault subfolder.
+    pub fn memories_root_override_file(&self) -> PathBuf {
+        self.user_config_dir().join("memories-root.txt")
+    }
+
+    /// Get user memory workspace root directory (default: `~/.openbitfun/memories/`).
+    ///
+    /// Resolution priority:
+    /// 1. `OPENBITFUN_MEMORIES_ROOT` environment variable
+    /// 2. `memories-root.txt` under `user_config_dir()` (skipped when `OPENBITFUN_HOME`
+    ///    isolates a dev/test instance)
+    /// 3. Default `product_home_dir().join("memories")`
     pub fn memories_root_dir(&self) -> PathBuf {
+        if let Some(path) = Self::env_path("OPENBITFUN_MEMORIES_ROOT") {
+            return Self::expand_leading_tilde(&path);
+        }
+        if self.product_home_override.is_none() {
+            if let Some(path) = Self::read_path_pointer_file(&self.memories_root_override_file()) {
+                return path;
+            }
+        }
         self.product_home_dir().join("memories")
+    }
+
+    fn read_path_pointer_file(pointer_file: &Path) -> Option<PathBuf> {
+        let content = std::fs::read_to_string(pointer_file).ok()?;
+        let raw = content
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with('#'))?;
+        Some(Self::expand_leading_tilde(Path::new(raw)))
+    }
+
+    fn expand_leading_tilde(path: &Path) -> PathBuf {
+        let Some(raw) = path.to_str() else {
+            return path.to_path_buf();
+        };
+        if raw == "~" {
+            return dirs::home_dir().unwrap_or_else(|| path.to_path_buf());
+        }
+        if let Some(rest) = raw.strip_prefix("~/") {
+            if let Some(home) = dirs::home_dir() {
+                return home.join(rest);
+            }
+        }
+        path.to_path_buf()
     }
 
     /// Root for per-host, per-remote-path workspace mirrors: `~/.openbitfun/remote_ssh/`.
@@ -1215,6 +1268,55 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("OPENBITFUN_E2E_STORAGE_GUARD"));
         assert!(message.contains("OPENBITFUN_E2E_USER_ROOT"));
+    }
+
+    #[test]
+    fn memories_root_dir_honors_env_pointer_file_and_home_isolation() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        let _env_guard = EnvVarGuard::capture([
+            "OPENBITFUN_USER_ROOT",
+            "OPENBITFUN_E2E_USER_ROOT",
+            "OPENBITFUN_HOME",
+            "OPENBITFUN_E2E_HOME",
+            "OPENBITFUN_MEMORIES_ROOT",
+            "OPENBITFUN_E2E_STORAGE_GUARD",
+        ]);
+        let temp = tempfile::tempdir().unwrap();
+        let user_root = temp.path().join("user-root");
+        let pointer_target = temp.path().join("vault").join("brain");
+        let env_target = temp.path().join("env-brain");
+        let isolated_home = temp.path().join("isolated-home");
+
+        std::fs::create_dir_all(user_root.join("config")).unwrap();
+        std::fs::write(
+            user_root.join("config").join("memories-root.txt"),
+            format!("# external memory root\n{}\n", pointer_target.display()),
+        )
+        .unwrap();
+
+        std::env::set_var("OPENBITFUN_USER_ROOT", &user_root);
+        std::env::remove_var("OPENBITFUN_E2E_USER_ROOT");
+        std::env::remove_var("OPENBITFUN_HOME");
+        std::env::remove_var("OPENBITFUN_E2E_HOME");
+        std::env::remove_var("OPENBITFUN_MEMORIES_ROOT");
+        std::env::remove_var("OPENBITFUN_E2E_STORAGE_GUARD");
+
+        let pm = PathManager::new().unwrap();
+        assert_eq!(pm.memories_root_dir(), pointer_target);
+        assert_eq!(
+            pm.memories_baseline_git_dir(),
+            user_root.join("data").join("memories").join("workspace-baseline.git")
+        );
+
+        // OPENBITFUN_HOME isolation ignores the pointer file.
+        std::env::set_var("OPENBITFUN_HOME", &isolated_home);
+        let isolated_pm = PathManager::new().unwrap();
+        assert_eq!(isolated_pm.memories_root_dir(), isolated_home.join("memories"));
+
+        // Explicit OPENBITFUN_MEMORIES_ROOT takes top priority.
+        std::env::set_var("OPENBITFUN_MEMORIES_ROOT", &env_target);
+        let env_pm = PathManager::new().unwrap();
+        assert_eq!(env_pm.memories_root_dir(), env_target);
     }
 
     struct EnvVarGuard {

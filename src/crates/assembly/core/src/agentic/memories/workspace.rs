@@ -224,11 +224,30 @@ pub async fn sync_phase2_workspace_inputs(root: &Path, rows: &[MemoryRow]) -> Op
     Ok(())
 }
 
+fn baseline_git_dir_for_root(root: &Path) -> PathBuf {
+    let path_manager = get_path_manager_arc();
+    if root == path_manager.memories_root_dir() {
+        return path_manager.memories_baseline_git_dir();
+    }
+    // Isolated fallback for tests/temporary roots that do not match the global
+    // memories root: keep baseline metadata outside `root` so no `.git` is
+    // created inside the memory directory.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in root.to_string_lossy().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    std::env::temp_dir()
+        .join("openbitfun-memory-baselines")
+        .join(format!("{hash:016x}.git"))
+}
+
 pub async fn prepare_memory_workspace(root: &Path) -> OpenBitFunResult<()> {
     ensure_memory_workspace(root).await?;
     seed_ad_hoc_memory_extension(root).await?;
     remove_phase2_workspace_diff(root).await?;
-    openbitfun_services_core::session::ensure_memory_workspace_git_baseline(root)
+    let git_dir = baseline_git_dir_for_root(root);
+    openbitfun_services_core::session::ensure_memory_workspace_git_baseline_at(root, &git_dir)
         .await
         .map_err(map_memory_workspace_baseline_error)
 }
@@ -284,7 +303,8 @@ pub async fn seed_ad_hoc_memory_extension(root: &Path) -> OpenBitFunResult<()> {
 
 pub async fn memory_workspace_diff(root: &Path) -> OpenBitFunResult<MemoryWorkspaceDiff> {
     remove_phase2_workspace_diff(root).await?;
-    openbitfun_services_core::session::memory_workspace_diff(root)
+    let git_dir = baseline_git_dir_for_root(root);
+    openbitfun_services_core::session::memory_workspace_diff_at(root, &git_dir)
         .await
         .map_err(map_memory_workspace_diff_error)
 }
@@ -301,7 +321,8 @@ pub async fn write_workspace_diff(root: &Path, diff: &MemoryWorkspaceDiff) -> Op
 
 pub async fn reset_memory_workspace_baseline(root: &Path) -> OpenBitFunResult<()> {
     remove_phase2_workspace_diff(root).await?;
-    openbitfun_services_core::session::reset_memory_workspace_git_baseline(root)
+    let git_dir = baseline_git_dir_for_root(root);
+    openbitfun_services_core::session::reset_memory_workspace_git_baseline_at(root, &git_dir)
         .await
         .map_err(map_memory_workspace_baseline_error)
 }

@@ -1,4 +1,7 @@
-use git2::{Delta, Diff, DiffFormat, DiffOptions, IndexAddOption, Repository, Signature};
+use git2::{
+    Delta, Diff, DiffFormat, DiffOptions, IndexAddOption, Repository, RepositoryInitOptions,
+    Signature,
+};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -89,18 +92,19 @@ pub async fn ensure_memory_workspace_git_baseline(
     root: &Path,
 ) -> Result<(), MemoryWorkspaceGitError> {
     let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || ensure_memory_workspace_git_baseline_sync(&root, None))
+        .await
+        .map_err(|source| MemoryWorkspaceGitError::Join { source })?
+}
+
+pub async fn ensure_memory_workspace_git_baseline_at(
+    root: &Path,
+    git_dir: &Path,
+) -> Result<(), MemoryWorkspaceGitError> {
+    let root = root.to_path_buf();
+    let git_dir = git_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        create_root(&root)?;
-
-        if root.join(".git").is_dir() {
-            if let Ok(repository) = Repository::open(&root) {
-                if repository.head().is_ok() {
-                    return Ok(());
-                }
-            }
-        }
-
-        reset_memory_workspace_git_baseline_sync(&root)
+        ensure_memory_workspace_git_baseline_sync(&root, Some(&git_dir))
     })
     .await
     .map_err(|source| MemoryWorkspaceGitError::Join { source })?
@@ -110,16 +114,40 @@ pub async fn reset_memory_workspace_git_baseline(
     root: &Path,
 ) -> Result<(), MemoryWorkspaceGitError> {
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || reset_memory_workspace_git_baseline_sync(&root))
+    tokio::task::spawn_blocking(move || reset_memory_workspace_git_baseline_sync(&root, None))
         .await
         .map_err(|source| MemoryWorkspaceGitError::Join { source })?
+}
+
+pub async fn reset_memory_workspace_git_baseline_at(
+    root: &Path,
+    git_dir: &Path,
+) -> Result<(), MemoryWorkspaceGitError> {
+    let root = root.to_path_buf();
+    let git_dir = git_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        reset_memory_workspace_git_baseline_sync(&root, Some(&git_dir))
+    })
+    .await
+    .map_err(|source| MemoryWorkspaceGitError::Join { source })?
 }
 
 pub async fn memory_workspace_diff(
     root: &Path,
 ) -> Result<MemoryWorkspaceDiff, MemoryWorkspaceGitError> {
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || memory_workspace_diff_sync(&root))
+    tokio::task::spawn_blocking(move || memory_workspace_diff_sync(&root, None))
+        .await
+        .map_err(|source| MemoryWorkspaceGitError::Join { source })?
+}
+
+pub async fn memory_workspace_diff_at(
+    root: &Path,
+    git_dir: &Path,
+) -> Result<MemoryWorkspaceDiff, MemoryWorkspaceGitError> {
+    let root = root.to_path_buf();
+    let git_dir = git_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || memory_workspace_diff_sync(&root, Some(&git_dir)))
         .await
         .map_err(|source| MemoryWorkspaceGitError::Join { source })?
 }
@@ -152,11 +180,57 @@ fn create_root(root: &Path) -> Result<(), MemoryWorkspaceGitError> {
     })
 }
 
-fn reset_memory_workspace_git_baseline_sync(root: &Path) -> Result<(), MemoryWorkspaceGitError> {
+fn ensure_memory_workspace_git_baseline_sync(
+    root: &Path,
+    external_git_dir: Option<&Path>,
+) -> Result<(), MemoryWorkspaceGitError> {
     create_root(root)?;
-    remove_git_metadata(root)?;
-    let repository = Repository::init(root)
-        .map_err(|source| git_operation(root, "initialize repository", source))?;
+
+    let existing = match external_git_dir {
+        Some(git_dir) => git_dir
+            .is_dir()
+            .then(|| Repository::open_bare(git_dir).ok())
+            .flatten(),
+        None => root
+            .join(".git")
+            .is_dir()
+            .then(|| Repository::open(root).ok())
+            .flatten(),
+    };
+    if let Some(repository) = existing {
+        if repository.head().is_ok() {
+            return Ok(());
+        }
+    }
+
+    reset_memory_workspace_git_baseline_sync(root, external_git_dir)
+}
+
+fn reset_memory_workspace_git_baseline_sync(
+    root: &Path,
+    external_git_dir: Option<&Path>,
+) -> Result<(), MemoryWorkspaceGitError> {
+    create_root(root)?;
+    let repository = match external_git_dir {
+        Some(git_dir) => {
+            remove_git_metadata_path(git_dir)?;
+            if let Some(parent) = git_dir.parent() {
+                create_root(parent)?;
+            }
+            let mut opts = RepositoryInitOptions::new();
+            opts.bare(true).no_reinit(false);
+            let repo = Repository::init_opts(git_dir, &opts)
+                .map_err(|source| git_operation(root, "initialize external repository", source))?;
+            repo.set_workdir(root, false)
+                .map_err(|source| git_operation(root, "bind external repository workdir", source))?;
+            repo
+        }
+        None => {
+            remove_git_metadata(root)?;
+            Repository::init(root)
+                .map_err(|source| git_operation(root, "initialize repository", source))?
+        }
+    };
     let mut index = repository
         .index()
         .map_err(|source| git_operation(root, "open repository index", source))?;
@@ -188,27 +262,49 @@ fn reset_memory_workspace_git_baseline_sync(root: &Path) -> Result<(), MemoryWor
 }
 
 fn remove_git_metadata(root: &Path) -> Result<(), MemoryWorkspaceGitError> {
-    let path = root.join(".git");
-    let metadata = match std::fs::symlink_metadata(&path) {
+    remove_git_metadata_path(&root.join(".git"))
+}
+
+fn remove_git_metadata_path(path: &Path) -> Result<(), MemoryWorkspaceGitError> {
+    let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(source) => {
-            return Err(MemoryWorkspaceGitError::InspectGitMetadata { path, source });
+            return Err(MemoryWorkspaceGitError::InspectGitMetadata {
+                path: path.to_path_buf(),
+                source,
+            });
         }
     };
 
     let result = if metadata.is_dir() && !metadata.file_type().is_symlink() {
-        std::fs::remove_dir_all(&path)
+        std::fs::remove_dir_all(path)
     } else {
-        std::fs::remove_file(&path)
+        std::fs::remove_file(path)
     };
 
-    result.map_err(|source| MemoryWorkspaceGitError::RemoveGitMetadata { path, source })
+    result.map_err(|source| MemoryWorkspaceGitError::RemoveGitMetadata {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
-fn memory_workspace_diff_sync(root: &Path) -> Result<MemoryWorkspaceDiff, MemoryWorkspaceGitError> {
-    let repository =
-        Repository::open(root).map_err(|source| git_operation(root, "open repository", source))?;
+fn memory_workspace_diff_sync(
+    root: &Path,
+    external_git_dir: Option<&Path>,
+) -> Result<MemoryWorkspaceDiff, MemoryWorkspaceGitError> {
+    let repository = match external_git_dir {
+        Some(git_dir) => {
+            let repo = Repository::open_bare(git_dir)
+                .map_err(|source| git_operation(root, "open external repository", source))?;
+            repo.set_workdir(root, false)
+                .map_err(|source| git_operation(root, "bind external repository workdir", source))?;
+            repo
+        }
+        None => {
+            Repository::open(root).map_err(|source| git_operation(root, "open repository", source))?
+        }
+    };
     let head = repository
         .head()
         .map_err(|source| git_operation(root, "resolve baseline HEAD", source))?;
@@ -457,5 +553,66 @@ mod tests {
         assert!(rendered.contains("# Memory Workspace Diff"));
         assert!(rendered.contains("- A extensions/ad_hoc/notes/example.md"));
         assert!(rendered.contains("```diff\n+note\n```"));
+    }
+
+    #[tokio::test]
+    async fn external_git_dir_preserves_parent_repo_and_creates_no_nested_git() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let brain = vault.join("brain");
+        let outputs = vault.join("outputs");
+        let external_git = temp.path().join("app-data").join("workspace-baseline.git");
+        std::fs::create_dir_all(&brain).unwrap();
+        std::fs::create_dir_all(&outputs).unwrap();
+        std::fs::write(brain.join("MEMORY.md"), "initial\n").unwrap();
+        std::fs::write(outputs.join("plan.md"), "plan v1\n").unwrap();
+
+        // Initialize a real parent Git repository at `vault`.
+        let parent_repo = git2::Repository::init(&vault).unwrap();
+        let parent_head_oid = {
+            let mut idx = parent_repo.index().unwrap();
+            idx.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+                .unwrap();
+            idx.write().unwrap();
+            let tree = parent_repo.find_tree(idx.write_tree().unwrap()).unwrap();
+            let sig = git2::Signature::now("Tester", "tester@example.com").unwrap();
+            parent_repo
+                .commit(Some("HEAD"), &sig, &sig, "parent initial", &tree, &[])
+                .unwrap()
+        };
+
+        super::ensure_memory_workspace_git_baseline_at(&brain, &external_git)
+            .await
+            .unwrap();
+        assert!(!brain.join(".git").exists());
+        assert!(external_git.is_dir());
+
+        // Modify brain and sibling outputs; only brain changes should appear.
+        std::fs::write(brain.join("MEMORY.md"), "updated\n").unwrap();
+        std::fs::write(outputs.join("plan.md"), "plan v2\n").unwrap();
+
+        let diff = super::memory_workspace_diff_at(&brain, &external_git)
+            .await
+            .unwrap();
+        assert!(diff.changes.contains(&MemoryWorkspaceChange {
+            status: MemoryWorkspaceChangeStatus::Modified,
+            path: "MEMORY.md".to_string(),
+        }));
+        assert!(!diff.changes.iter().any(|c| c.path.contains("plan.md")));
+
+        // Reset external baseline and verify parent repo HEAD + brain cleanliness.
+        super::reset_memory_workspace_git_baseline_at(&brain, &external_git)
+            .await
+            .unwrap();
+        assert!(!brain.join(".git").exists());
+        assert!(!super::memory_workspace_diff_at(&brain, &external_git)
+            .await
+            .unwrap()
+            .has_changes());
+        let reopened_parent = git2::Repository::open(&vault).unwrap();
+        assert_eq!(
+            reopened_parent.head().unwrap().target().unwrap(),
+            parent_head_oid
+        );
     }
 }

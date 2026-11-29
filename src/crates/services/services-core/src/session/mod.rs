@@ -20,9 +20,11 @@ pub use lineage::{
 };
 #[cfg(feature = "session-git")]
 pub use memory_workspace::{
-    ensure_memory_workspace_git_baseline, memory_workspace_diff, render_memory_workspace_diff_file,
-    reset_memory_workspace_git_baseline, MemoryWorkspaceChange, MemoryWorkspaceChangeStatus,
-    MemoryWorkspaceDiff, MemoryWorkspaceGitError,
+    ensure_memory_workspace_git_baseline, ensure_memory_workspace_git_baseline_at,
+    memory_workspace_diff, memory_workspace_diff_at, render_memory_workspace_diff_file,
+    reset_memory_workspace_git_baseline, reset_memory_workspace_git_baseline_at,
+    MemoryWorkspaceChange, MemoryWorkspaceChangeStatus, MemoryWorkspaceDiff,
+    MemoryWorkspaceGitError,
 };
 pub use metadata::{
     apply_session_title_metadata, apply_session_unread_completion, build_session_index_snapshot,
