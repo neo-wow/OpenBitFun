@@ -8,6 +8,7 @@ const APPROX_BYTES_PER_TOKEN: usize = 4;
 const RECENT_AD_HOC_NOTES_DAYS: u64 = 3;
 const RECENT_AD_HOC_NOTES_TOTAL_BYTES: usize = 3_500;
 const RECENT_AD_HOC_NOTE_MAX_BYTES: usize = 1_500;
+const TRUNCATED_NOTE_SUFFIX: &str = "\n...(truncated)";
 
 pub(crate) async fn build_memory_read_path_reminder(memory_root: &Path) -> Option<String> {
     let memory_summary_path = memory_summary_file(memory_root);
@@ -75,6 +76,10 @@ pub(crate) async fn build_memory_read_path_reminder(memory_root: &Path) -> Optio
 }
 
 async fn load_recent_ad_hoc_notes(memory_root: &Path) -> Option<String> {
+    load_recent_ad_hoc_notes_at(memory_root, SystemTime::now()).await
+}
+
+async fn load_recent_ad_hoc_notes_at(memory_root: &Path, now: SystemTime) -> Option<String> {
     let notes_dir = ad_hoc_notes_dir(memory_root);
     let mut entries = match tokio::fs::read_dir(&notes_dir).await {
         Ok(entries) => entries,
@@ -89,12 +94,24 @@ async fn load_recent_ad_hoc_notes(memory_root: &Path) -> Option<String> {
         }
     };
 
-    let cutoff = SystemTime::now()
+    let cutoff = now
         .checked_sub(Duration::from_secs(RECENT_AD_HOC_NOTES_DAYS * 86_400))
         .unwrap_or(SystemTime::UNIX_EPOCH);
 
     let mut candidates: Vec<(SystemTime, String, PathBuf)> = Vec::new();
-    while let Ok(Some(entry)) = entries.next_entry().await {
+    loop {
+        let entry = match entries.next_entry().await {
+            Ok(Some(entry)) => entry,
+            Ok(None) => break,
+            Err(error) => {
+                warn!(
+                    "Failed iterating ad_hoc notes dir: path={} error={}",
+                    notes_dir.display(),
+                    error
+                );
+                break;
+            }
+        };
         let file_name = entry.file_name().to_string_lossy().into_owned();
         if file_name.starts_with('.') || !file_name.ends_with(".md") {
             continue;
@@ -125,30 +142,44 @@ async fn load_recent_ad_hoc_notes(memory_root: &Path) -> Option<String> {
     let mut blocks: Vec<String> = Vec::new();
     let mut used_bytes = 0usize;
     for (_modified, file_name, path) in candidates {
-        let remaining = RECENT_AD_HOC_NOTES_TOTAL_BYTES.saturating_sub(used_bytes);
+        let separator_bytes = if blocks.is_empty() { 0 } else { 2 };
+        let remaining = RECENT_AD_HOC_NOTES_TOTAL_BYTES.saturating_sub(used_bytes + separator_bytes);
         if remaining < 128 {
             break;
         }
-        let Ok(raw) = tokio::fs::read_to_string(&path).await else {
-            continue;
+        let raw = match tokio::fs::read_to_string(&path).await {
+            Ok(raw) => raw,
+            Err(error) => {
+                warn!(
+                    "Skipping unreadable ad_hoc note: path={} error={}",
+                    path.display(),
+                    error
+                );
+                continue;
+            }
         };
         let body = raw.trim();
         if body.is_empty() {
             continue;
         }
         let header = format!("### {file_name}\n");
-        let max_body_bytes = remaining
+        let max_full_body_bytes = remaining
             .saturating_sub(header.len())
             .min(RECENT_AD_HOC_NOTE_MAX_BYTES);
-        if max_body_bytes < 64 {
+        if max_full_body_bytes < 64 {
             break;
         }
-        let (snippet, truncated) = truncate_utf8_bytes(body, max_body_bytes);
-        let mut block = format!("{header}{snippet}");
-        if truncated {
-            block.push_str("\n...(truncated)");
-        }
-        used_bytes += block.len() + 2;
+        let block = if body.len() <= max_full_body_bytes {
+            format!("{header}{body}")
+        } else {
+            let max_truncated_bytes = max_full_body_bytes.saturating_sub(TRUNCATED_NOTE_SUFFIX.len());
+            if max_truncated_bytes < 32 {
+                break;
+            }
+            let end = floor_char_boundary(body, max_truncated_bytes);
+            format!("{header}{}{TRUNCATED_NOTE_SUFFIX}", body[..end].trim_end())
+        };
+        used_bytes += separator_bytes + block.len();
         blocks.push(block);
     }
 
@@ -159,15 +190,12 @@ async fn load_recent_ad_hoc_notes(memory_root: &Path) -> Option<String> {
     }
 }
 
-fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
-    if text.len() <= max_bytes {
-        return (text, false);
-    }
+fn floor_char_boundary(text: &str, max_bytes: usize) -> usize {
     let mut end = max_bytes.min(text.len());
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    (text[..end].trim_end(), true)
+    end
 }
 
 fn truncate_memory_summary(summary: &str) -> String {
@@ -183,10 +211,7 @@ fn truncate_head_tokens(text: &str, token_limit: usize) -> String {
         return text.to_string();
     }
 
-    let mut end = byte_limit.min(text.len());
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = floor_char_boundary(text, byte_limit);
     let omitted_tokens = approx_token_count(&text[end..]);
     format!(
         "{}\n\n[Memory summary truncated: approximately {} tokens omitted]",
@@ -277,8 +302,10 @@ When memory is likely relevant, start with the quick memory pass before deeper r
 #[cfg(test)]
 mod tests {
     use super::{
-        build_memory_read_path_reminder, MEMORY_SUMMARY_TOKEN_LIMIT, RECENT_AD_HOC_NOTE_MAX_BYTES,
+        build_memory_read_path_reminder, load_recent_ad_hoc_notes_at, MEMORY_SUMMARY_TOKEN_LIMIT,
+        RECENT_AD_HOC_NOTES_DAYS, RECENT_AD_HOC_NOTES_TOTAL_BYTES, RECENT_AD_HOC_NOTE_MAX_BYTES,
     };
+    use std::time::{Duration, SystemTime};
 
     #[tokio::test]
     async fn memory_read_path_wraps_summary_with_usage_instructions() {
@@ -385,5 +412,41 @@ mod tests {
         assert!(reminder.contains("2026-11-30T15-01-00-hermes-big.md"));
         assert!(reminder.contains("...(truncated)"));
         assert!(!reminder.contains("TAIL_MUST_NOT_APPEAR"));
+    }
+
+    #[tokio::test]
+    async fn memory_read_path_filters_stale_notes_and_enforces_total_budget_and_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let memory_root = temp.path().join("memories");
+        let notes_dir = crate::agentic::memories::workspace::ad_hoc_notes_dir(&memory_root);
+        tokio::fs::create_dir_all(&notes_dir).await.unwrap();
+
+        for idx in 1..=5 {
+            tokio::fs::write(
+                notes_dir.join(format!("2026-11-30T15-0{idx}-00-hermes-note{idx}.md")),
+                format!("note-{idx} {}", "x".repeat(900)),
+            )
+            .await
+            .unwrap();
+        }
+
+        // 1. Fresh window: total bytes strictly capped <= RECENT_AD_HOC_NOTES_TOTAL_BYTES, newest filename first
+        let fresh = load_recent_ad_hoc_notes_at(&memory_root, SystemTime::now())
+            .await
+            .expect("fresh notes should load");
+        assert!(
+            fresh.len() <= RECENT_AD_HOC_NOTES_TOTAL_BYTES,
+            "fresh notes exceeded budget: {} > {}",
+            fresh.len(),
+            RECENT_AD_HOC_NOTES_TOTAL_BYTES
+        );
+        let pos5 = fresh.find("note5.md");
+        let pos4 = fresh.find("note4.md");
+        assert!(pos5.is_some() && pos4.is_some() && pos5 < pos4);
+
+        // 2. Stale window (> RECENT_AD_HOC_NOTES_DAYS later): all older notes filtered out
+        let future = SystemTime::now() + Duration::from_secs((RECENT_AD_HOC_NOTES_DAYS + 1) * 86_400);
+        let stale = load_recent_ad_hoc_notes_at(&memory_root, future).await;
+        assert!(stale.is_none(), "notes older than window should be excluded");
     }
 }
