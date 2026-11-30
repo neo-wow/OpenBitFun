@@ -139,9 +139,11 @@ function checkRecentAdHocNotesReadPath() {
       "async fn load_recent_ad_hoc_notes",
       "RECENT AD_HOC NOTES",
       "memory_read_path_appends_recent_ad_hoc_notes",
+      "Follow user/project AGENTS.md rules for when to write cross-session memories",
+      "Do not edit {base_path}/MEMORY.md or {base_path}/memory_summary.md",
     ],
   );
-  return "read_path.rs 近 3 天 ad_hoc/notes 注入与单测";
+  return "read_path.rs 近 3 天 ad_hoc/notes 注入、AGENTS.md 优先级与单测";
 }
 
 const CHECKS = [

@@ -251,7 +251,7 @@ Memory layout:
 - {base_path}/memory_summary.md is already provided below; do not read it again.
 - {base_path}/MEMORY.md is the searchable registry and the primary file to inspect for deeper context.
 - {base_path}/rollout_summaries/ contains per-rollout evidence snippets referenced by MEMORY.md.
-- {base_path}/extensions/ad_hoc/notes/ is where user-requested memory updates should be written (recent unmerged notes are also appended below).
+- {base_path}/extensions/ad_hoc/notes/ is where ad hoc memory updates should be written (recent unmerged notes are also appended below).
 
 Quick memory pass:
 1. Skim MEMORY_SUMMARY below and extract task-relevant keywords.
@@ -282,11 +282,11 @@ rollout-or-session-id
 - Do not include memory citations inside pull-request messages or other user-requested generated artifacts.
 
 Updating memories:
-- Write ad hoc memory notes only when the user explicitly asks to update, save, or remember memory.
+- Follow user/project AGENTS.md rules for when to write cross-session memories; if no explicit rule is given, write ad hoc memory notes only when the user explicitly asks to update, save, or remember memory.
 - Write one small note under {base_path}/extensions/ad_hoc/notes/.
 - Name it YYYY-MM-DDTHH-MM-SS-<short-slug>.md using only lowercase ASCII letters, digits, and hyphens in the slug.
 - Use the normal Write tool for this exact path when an ad hoc note is needed.
-- Do not edit MEMORY.md or memory_summary.md directly for ad hoc updates.
+- Do not edit {base_path}/MEMORY.md or {base_path}/memory_summary.md directly for ad hoc updates.
 
 ========= MEMORY_SUMMARY BEGINS =========
 {memory_summary}
@@ -327,6 +327,12 @@ mod tests {
         assert!(reminder.contains("MEMORY.md is the searchable registry"));
         assert!(reminder.contains("extensions/ad_hoc/notes"));
         assert!(reminder.contains("Use the normal Write tool"));
+        assert!(reminder.contains("Follow user/project AGENTS.md rules for when to write cross-session memories"));
+        assert!(reminder.contains(&format!(
+            "Do not edit {}/MEMORY.md or {}/memory_summary.md",
+            memory_root.display(),
+            memory_root.display()
+        )));
         assert!(reminder.contains("<openbitfun-mem-citation>"));
         assert!(reminder.contains("Memory summary body"));
         assert!(!reminder.contains("RECENT AD_HOC NOTES"));

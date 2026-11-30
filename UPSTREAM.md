@@ -46,7 +46,7 @@ pnpm run nightly -- --dry-run         # 只打印计划，不改任何文件
 3. **文件树 Git 状态轮询层修复**（`8d750157b`）：`GitStateManager.ts` 中的 `hasStatusSubscriber` 显式检测 `layers?.includes('status')` 并在本地仓刷新 `['basic', 'status']`。
 4. **外置 `memories_root_dir` 与 `memories_baseline_git_dir`**（`path_manager.rs`）：支持 `OPENBITFUN_MEMORIES_ROOT` 与 `config/memories-root.txt` 指针文件（隔离 `OPENBITFUN_HOME` dev 环境）。
 5. **外置 baseline git-dir 防删父仓 `.git`**（`memory_workspace.rs` + `workspace.rs`）：`*_at` API 采用 bare gitdir + `set_workdir(root, false)`，绝不在 `memories_root_dir()` 内建/删 `.git`。
-6. **`read_path.rs` 近期 `ad_hoc/notes/` 空窗期补位**（`read_path.rs`）：`build_memory_read_path_reminder()` 读取 `memory_summary.md` 时顺带拼接近 3 天未蒸馏的 `extensions/ad_hoc/notes/*.md` 卡片（单卡 ≤ 1,500 B、总计 ≤ 3,500 B，UTF-8 安全截断），让 OpenBitFun 即时感知 Hermes / Antigravity / Claude Code 新写入的跨端记忆。
+6. **`read_path.rs` 近期 `ad_hoc/notes/` 空窗期补位与规则优先级**（`read_path.rs`）：`build_memory_read_path_reminder()` 读取 `memory_summary.md` 时顺带拼接近 3 天未蒸馏的 `extensions/ad_hoc/notes/*.md` 卡片（单卡 ≤ 1,500 B、总计 ≤ 3,500 B，UTF-8 安全截断），`Updating memories` 段明确尊重用户/项目 `AGENTS.md` 写入优先级并明确 `{base_path}/MEMORY.md` 路径消歧。
 
 ---
 
