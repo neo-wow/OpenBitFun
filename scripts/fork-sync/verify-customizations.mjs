@@ -130,12 +130,27 @@ function checkExternalBaselineGitDir() {
   return "memory_workspace *_at + set_workdir(root, false) + workspace.rs 3 处调用";
 }
 
+/** 6. Read-path reminder appends recent unmerged ad_hoc/notes/ cards (last 3 days). */
+function checkRecentAdHocNotesReadPath() {
+  assertContains(
+    "src/crates/assembly/core/src/agentic/memories/read_path.rs",
+    [
+      "RECENT_AD_HOC_NOTES_DAYS",
+      "async fn load_recent_ad_hoc_notes",
+      "RECENT AD_HOC NOTES",
+      "memory_read_path_appends_recent_ad_hoc_notes",
+    ],
+  );
+  return "read_path.rs 近 3 天 ad_hoc/notes 注入与单测";
+}
+
 const CHECKS = [
   ["应用快捷键与三语言文案", checkAppShortcuts],
   ["文件树 Git 状态着色", checkFileTreeGitColors],
   ["文件树 Git 状态轮询层修复", checkGitStateStatusPolling],
   ["外置 memories_root_dir 配置", checkExternalMemoriesRoot],
   ["外置 baseline git-dir（无嵌套 .git）", checkExternalBaselineGitDir],
+  ["read_path 近期 ad_hoc 卡片补位", checkRecentAdHocNotesReadPath],
 ];
 
 let failed = 0;

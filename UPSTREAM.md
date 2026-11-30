@@ -46,6 +46,7 @@ pnpm run nightly -- --dry-run         # 只打印计划，不改任何文件
 3. **文件树 Git 状态轮询层修复**（`8d750157b`）：`GitStateManager.ts` 中的 `hasStatusSubscriber` 显式检测 `layers?.includes('status')` 并在本地仓刷新 `['basic', 'status']`。
 4. **外置 `memories_root_dir` 与 `memories_baseline_git_dir`**（`path_manager.rs`）：支持 `OPENBITFUN_MEMORIES_ROOT` 与 `config/memories-root.txt` 指针文件（隔离 `OPENBITFUN_HOME` dev 环境）。
 5. **外置 baseline git-dir 防删父仓 `.git`**（`memory_workspace.rs` + `workspace.rs`）：`*_at` API 采用 bare gitdir + `set_workdir(root, false)`，绝不在 `memories_root_dir()` 内建/删 `.git`。
+6. **`read_path.rs` 近期 `ad_hoc/notes/` 空窗期补位**（`read_path.rs`）：`build_memory_read_path_reminder()` 读取 `memory_summary.md` 时顺带拼接近 3 天未蒸馏的 `extensions/ad_hoc/notes/*.md` 卡片（单卡 ≤ 1,500 B、总计 ≤ 3,500 B，UTF-8 安全截断），让 OpenBitFun 即时感知 Hermes / Antigravity / Claude Code 新写入的跨端记忆。
 
 ---
 
@@ -53,7 +54,7 @@ pnpm run nightly -- --dry-run         # 只打印计划，不改任何文件
 
 1. 先跑 `git status`：有 `Unmerged paths` = 真冲突；只有 `rebase in progress` 而无冲突 = 上次未继续。
 2. **撞到以下四种情况立即停下报告，什么都不改**：
-   - 任何 **Rust 文件（`*.rs`）冲突**（尤其是 `path_manager.rs`、`memory_workspace.rs`、`workspace.rs`）；
+   - 任何 **Rust 文件（`*.rs`）冲突**（尤其是 `path_manager.rs`、`memory_workspace.rs`、`workspace.rs`、`read_path.rs`）；
    - 单次冲突文件数 **> 3 个**；
    - 定制提交整条消失（rebase 静默跳过）；
    - `package.json` 构建脚本或核心架构大幅重构。

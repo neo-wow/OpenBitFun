@@ -1,9 +1,13 @@
-use crate::agentic::memories::workspace::memory_summary_file;
+use crate::agentic::memories::workspace::{ad_hoc_notes_dir, memory_summary_file};
 use log::{debug, info, warn};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 const MEMORY_SUMMARY_TOKEN_LIMIT: usize = 2_500;
 const APPROX_BYTES_PER_TOKEN: usize = 4;
+const RECENT_AD_HOC_NOTES_DAYS: u64 = 3;
+const RECENT_AD_HOC_NOTES_TOTAL_BYTES: usize = 3_500;
+const RECENT_AD_HOC_NOTE_MAX_BYTES: usize = 1_500;
 
 pub(crate) async fn build_memory_read_path_reminder(memory_root: &Path) -> Option<String> {
     let memory_summary_path = memory_summary_file(memory_root);
@@ -12,31 +16,22 @@ pub(crate) async fn build_memory_read_path_reminder(memory_root: &Path) -> Optio
         memory_root.display(),
         memory_summary_path.display()
     );
-    match tokio::fs::read_to_string(&memory_summary_path).await {
+    let raw_summary = match tokio::fs::read_to_string(&memory_summary_path).await {
         Ok(summary) => {
-            let summary = summary.trim();
-            if summary.is_empty() {
+            let trimmed = summary.trim();
+            if trimmed.is_empty() {
                 info!(
-                    "Memory read-path reminder skipped because summary is empty: path={}",
+                    "Memory summary file is empty: path={}",
                     memory_summary_path.display()
                 );
                 None
             } else {
-                let memory_summary = truncate_memory_summary(summary);
-                let reminder = render_memory_read_path_reminder(memory_root, &memory_summary);
-                info!(
-                    "Memory read-path reminder built: memory_root={}, summary_bytes={}, injected_summary_bytes={}, reminder_bytes={}",
-                    memory_root.display(),
-                    summary.len(),
-                    memory_summary.len(),
-                    reminder.len()
-                );
-                Some(reminder)
+                Some(trimmed.to_string())
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             info!(
-                "Memory read-path reminder skipped because summary file is missing: path={}",
+                "Memory summary file is missing: path={}",
                 memory_summary_path.display()
             );
             None
@@ -49,7 +44,130 @@ pub(crate) async fn build_memory_read_path_reminder(memory_root: &Path) -> Optio
             );
             None
         }
+    };
+
+    let recent_notes = load_recent_ad_hoc_notes(memory_root).await;
+    if raw_summary.is_none() && recent_notes.is_none() {
+        info!(
+            "Memory read-path reminder skipped because both summary and recent ad_hoc notes are empty: memory_root={}",
+            memory_root.display()
+        );
+        return None;
     }
+
+    let raw_summary_len = raw_summary.as_ref().map_or(0, String::len);
+    let memory_summary = match raw_summary.as_deref() {
+        Some(summary) => truncate_memory_summary(summary),
+        None => "(No consolidated memory_summary.md yet; rely on recent ad_hoc notes below.)"
+            .to_string(),
+    };
+    let reminder =
+        render_memory_read_path_reminder(memory_root, &memory_summary, recent_notes.as_deref());
+    info!(
+        "Memory read-path reminder built: memory_root={}, summary_bytes={}, injected_summary_bytes={}, recent_notes_bytes={}, reminder_bytes={}",
+        memory_root.display(),
+        raw_summary_len,
+        memory_summary.len(),
+        recent_notes.as_ref().map_or(0, String::len),
+        reminder.len()
+    );
+    Some(reminder)
+}
+
+async fn load_recent_ad_hoc_notes(memory_root: &Path) -> Option<String> {
+    let notes_dir = ad_hoc_notes_dir(memory_root);
+    let mut entries = match tokio::fs::read_dir(&notes_dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            warn!(
+                "Failed reading ad_hoc notes dir: path={} error={}",
+                notes_dir.display(),
+                error
+            );
+            return None;
+        }
+    };
+
+    let cutoff = SystemTime::now()
+        .checked_sub(Duration::from_secs(RECENT_AD_HOC_NOTES_DAYS * 86_400))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+
+    let mut candidates: Vec<(SystemTime, String, PathBuf)> = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if file_name.starts_with('.') || !file_name.ends_with(".md") {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type().await else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata().await else {
+            continue;
+        };
+        let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        if modified < cutoff {
+            continue;
+        }
+        candidates.push((modified, file_name, entry.path()));
+    }
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    // Newest first; tie-break by filename descending for deterministic output.
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+    let mut blocks: Vec<String> = Vec::new();
+    let mut used_bytes = 0usize;
+    for (_modified, file_name, path) in candidates {
+        let remaining = RECENT_AD_HOC_NOTES_TOTAL_BYTES.saturating_sub(used_bytes);
+        if remaining < 128 {
+            break;
+        }
+        let Ok(raw) = tokio::fs::read_to_string(&path).await else {
+            continue;
+        };
+        let body = raw.trim();
+        if body.is_empty() {
+            continue;
+        }
+        let header = format!("### {file_name}\n");
+        let max_body_bytes = remaining
+            .saturating_sub(header.len())
+            .min(RECENT_AD_HOC_NOTE_MAX_BYTES);
+        if max_body_bytes < 64 {
+            break;
+        }
+        let (snippet, truncated) = truncate_utf8_bytes(body, max_body_bytes);
+        let mut block = format!("{header}{snippet}");
+        if truncated {
+            block.push_str("\n...(truncated)");
+        }
+        used_bytes += block.len() + 2;
+        blocks.push(block);
+    }
+
+    if blocks.is_empty() {
+        None
+    } else {
+        Some(blocks.join("\n\n"))
+    }
+}
+
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
+    if text.len() <= max_bytes {
+        return (text, false);
+    }
+    let mut end = max_bytes.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (text[..end].trim_end(), true)
 }
 
 fn truncate_memory_summary(summary: &str) -> String {
@@ -81,7 +199,19 @@ fn approx_token_count(text: &str) -> usize {
     text.len().div_ceil(APPROX_BYTES_PER_TOKEN)
 }
 
-fn render_memory_read_path_reminder(memory_root: &Path, memory_summary: &str) -> String {
+fn render_memory_read_path_reminder(
+    memory_root: &Path,
+    memory_summary: &str,
+    recent_notes: Option<&str>,
+) -> String {
+    let recent_notes_section = match recent_notes {
+        Some(notes) if !notes.trim().is_empty() => format!(
+            "\n\n========= RECENT AD_HOC NOTES (LAST {} DAYS, UNMERGED) BEGINS =========\n{}\n========= RECENT AD_HOC NOTES ENDS =========",
+            RECENT_AD_HOC_NOTES_DAYS,
+            notes.trim()
+        ),
+        _ => String::new(),
+    };
     format!(
         r#"## Memory
 
@@ -96,7 +226,7 @@ Memory layout:
 - {base_path}/memory_summary.md is already provided below; do not read it again.
 - {base_path}/MEMORY.md is the searchable registry and the primary file to inspect for deeper context.
 - {base_path}/rollout_summaries/ contains per-rollout evidence snippets referenced by MEMORY.md.
-- {base_path}/extensions/ad_hoc/notes/ is where user-requested memory updates should be written.
+- {base_path}/extensions/ad_hoc/notes/ is where user-requested memory updates should be written (recent unmerged notes are also appended below).
 
 Quick memory pass:
 1. Skim MEMORY_SUMMARY below and extract task-relevant keywords.
@@ -135,17 +265,20 @@ Updating memories:
 
 ========= MEMORY_SUMMARY BEGINS =========
 {memory_summary}
-========= MEMORY_SUMMARY ENDS =========
+========= MEMORY_SUMMARY ENDS ========={recent_notes_section}
 
 When memory is likely relevant, start with the quick memory pass before deeper repo exploration."#,
         base_path = memory_root.display(),
-        memory_summary = memory_summary.trim()
+        memory_summary = memory_summary.trim(),
+        recent_notes_section = recent_notes_section
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{build_memory_read_path_reminder, MEMORY_SUMMARY_TOKEN_LIMIT};
+    use super::{
+        build_memory_read_path_reminder, MEMORY_SUMMARY_TOKEN_LIMIT, RECENT_AD_HOC_NOTE_MAX_BYTES,
+    };
 
     #[tokio::test]
     async fn memory_read_path_wraps_summary_with_usage_instructions() {
@@ -169,6 +302,7 @@ mod tests {
         assert!(reminder.contains("Use the normal Write tool"));
         assert!(reminder.contains("<openbitfun-mem-citation>"));
         assert!(reminder.contains("Memory summary body"));
+        assert!(!reminder.contains("RECENT AD_HOC NOTES"));
         assert!(reminder.contains(&memory_root.display().to_string()));
     }
 
@@ -191,5 +325,65 @@ mod tests {
 
         assert!(reminder.contains("[Memory summary truncated: approximately"));
         assert!(!reminder.contains("SHOULD_NOT_APPEAR"));
+    }
+
+    #[tokio::test]
+    async fn memory_read_path_appends_recent_ad_hoc_notes() {
+        let temp = tempfile::tempdir().unwrap();
+        let memory_root = temp.path().join("memories");
+        let notes_dir = crate::agentic::memories::workspace::ad_hoc_notes_dir(&memory_root);
+        tokio::fs::create_dir_all(&notes_dir).await.unwrap();
+        tokio::fs::write(
+            crate::agentic::memories::workspace::memory_summary_file(&memory_root),
+            "Summary body",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            notes_dir.join("2026-11-30T15-00-00-hermes-pref.md"),
+            "# Hermes 同步偏好\n\n简体中文优先",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(notes_dir.join(".hidden.md"), "should be ignored")
+            .await
+            .unwrap();
+        tokio::fs::write(notes_dir.join("ignore.txt"), "not markdown")
+            .await
+            .unwrap();
+
+        let reminder = build_memory_read_path_reminder(&memory_root)
+            .await
+            .expect("reminder should load");
+
+        assert!(reminder.contains("RECENT AD_HOC NOTES (LAST 3 DAYS, UNMERGED)"));
+        assert!(reminder.contains("2026-11-30T15-00-00-hermes-pref.md"));
+        assert!(reminder.contains("简体中文优先"));
+        assert!(!reminder.contains("should be ignored"));
+        assert!(!reminder.contains("not markdown"));
+    }
+
+    #[tokio::test]
+    async fn memory_read_path_caps_large_ad_hoc_note_safely_in_utf8() {
+        let temp = tempfile::tempdir().unwrap();
+        let memory_root = temp.path().join("memories");
+        let notes_dir = crate::agentic::memories::workspace::ad_hoc_notes_dir(&memory_root);
+        tokio::fs::create_dir_all(&notes_dir).await.unwrap();
+        let oversized_zh = "汉".repeat(RECENT_AD_HOC_NOTE_MAX_BYTES);
+        tokio::fs::write(
+            notes_dir.join("2026-11-30T15-01-00-hermes-big.md"),
+            format!("{oversized_zh}\nTAIL_MUST_NOT_APPEAR"),
+        )
+        .await
+        .unwrap();
+
+        let reminder = build_memory_read_path_reminder(&memory_root)
+            .await
+            .expect("reminder should load even without memory_summary.md");
+
+        assert!(reminder.contains("No consolidated memory_summary.md yet"));
+        assert!(reminder.contains("2026-11-30T15-01-00-hermes-big.md"));
+        assert!(reminder.contains("...(truncated)"));
+        assert!(!reminder.contains("TAIL_MUST_NOT_APPEAR"));
     }
 }
