@@ -74,6 +74,8 @@ src/apps/desktop/.tauri/*.key
 .idea
 .claude
 .codebuddy
+# CodeGraph index is machine-local; its own .gitignore only covers its contents.
+.codegraph/
 .DS_Store
 *.suo
 *.ntvs*
