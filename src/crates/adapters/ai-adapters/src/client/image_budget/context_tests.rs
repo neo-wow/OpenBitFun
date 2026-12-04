@@ -718,6 +718,66 @@ fn custom_image_payload_must_fit_the_actual_output_reserve() {
 }
 
 #[test]
+fn earlier_turn_reasoning_does_not_consume_the_image_budget() {
+    // The runtime measures request pressure with reasoning replayed only from
+    // the active turn, so a long earlier turn must not push the image out.
+    let mut config = config();
+    config.context_window = 40_000;
+    config.max_tokens = Some(8_000);
+    let mut earlier = Message::assistant("earlier answer".to_string());
+    earlier.reasoning_content = Some("deliberation ".repeat(20_000));
+    let mut messages = vec![
+        Message::user("earlier question".to_string()),
+        earlier,
+        Message::user(
+            json!([
+                {"type":"text","text":"what is in this screenshot?"},
+                {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}", png(512, 512))}}
+            ])
+            .to_string(),
+        ),
+    ];
+    let context = ModelRequestContext {
+        image_turn_start: Some(2),
+        ..Default::default()
+    };
+    project(&mut messages, &config, None, Some(&context), None)
+        .expect("earlier-turn reasoning must not be counted against the image budget");
+}
+
+#[test]
+fn conversation_overflow_with_an_image_is_recoverable_instead_of_a_crop_request() {
+    let mut config = config();
+    config.context_window = 8192;
+    config.max_tokens = Some(4096);
+    // The text alone already exceeds the input budget, so no image edit can
+    // make the request fit. That is a conversation overflow the runtime
+    // compacts and retries, not a request that needs a different image.
+    let long_text = "word ".repeat(3000);
+    let message = Message::user(
+        json!([
+            {"type":"text","text":long_text},
+            {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}", png(1024, 1024))}}
+        ])
+        .to_string(),
+    );
+    let error = project(&mut [message], &config, None, None, None).unwrap_err();
+    let provider_error = error
+        .downcast_ref::<openbitfun_core_types::errors::AiProviderError>()
+        .expect("classified provider error");
+    assert_eq!(
+        provider_error.category,
+        openbitfun_core_types::ErrorCategory::ContextOverflow
+    );
+    assert!(
+        provider_error.message.contains("Conversation text is too long"),
+        "{}",
+        provider_error.message
+    );
+    assert!(!provider_error.message.contains("Crop the relevant area"));
+}
+
+#[test]
 fn deferred_tool_preserves_only_coordinate_bound_frames() {
     let config = config();
     let pixels = png(1800, 900);

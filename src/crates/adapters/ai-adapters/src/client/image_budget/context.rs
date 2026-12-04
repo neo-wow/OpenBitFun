@@ -134,6 +134,20 @@ fn image_budget_error(message: String) -> anyhow::Error {
     AiProviderError::classified(message, ErrorCategory::InvalidRequest).into()
 }
 
+/// The conversation text alone already exceeds the input budget, so no image
+/// edit can make this request fit. Report a context overflow instead of crop
+/// advice: that is the category the runtime compacts and retries on, and the
+/// crop hint would ask the user to fix something that is not the cause.
+fn conversation_overflow_error(needed: usize, available: usize) -> anyhow::Error {
+    AiProviderError::classified(
+        format!(
+            "Conversation text is too long to send with images ({needed} estimated input tokens needed, {available} available after reserving output). Shorten or compact the conversation before attaching images."
+        ),
+        ErrorCategory::ContextOverflow,
+    )
+    .into()
+}
+
 fn resize_preview(
     policy: VisionTokenPolicy,
     mime: &str,
@@ -208,6 +222,12 @@ pub(in crate::client) struct Budget {
     tools: usize,
     schema: usize,
     text_floor: usize,
+    /// First message of the active turn. This admission check has to agree with
+    /// the pressure the runtime decided to send under, and that measurement only
+    /// replays reasoning from the active turn. Channels that do put earlier
+    /// reasoning on the wire are covered by the provider's own overflow report
+    /// instead of being refused here on an estimate the runtime never made.
+    reasoning_frontier: Option<usize>,
 }
 
 impl Budget {
@@ -285,6 +305,7 @@ impl Budget {
             tools,
             schema,
             text_floor: context.map_or(0, |ctx| ctx.minimum_non_image_input_tokens),
+            reasoning_frontier: context.and_then(|ctx| ctx.image_turn_start),
         })
     }
 
@@ -510,6 +531,12 @@ pub(in crate::client) fn apply(messages: &mut [Message], budget: Budget) -> Resu
 
     let mut text = 3 + budget.tools;
     for (index, message) in messages.iter().enumerate() {
+        // The runtime measures request pressure with reasoning replayed only
+        // from the active turn. Counting every earlier turn's reasoning here
+        // would reject image requests that fit, so mirror that frontier.
+        let historical = budget
+            .reasoning_frontier
+            .is_some_and(|frontier| index < frontier);
         let tokens = match users.get(&index) {
             None => TokenCounter::estimate_message_tokens(message),
             Some(parts) => {
@@ -525,6 +552,16 @@ pub(in crate::client) fn apply(messages: &mut [Message], budget: Budget) -> Resu
                     .sum();
                 TokenCounter::estimate_message_overhead(message) + text
             }
+        };
+        let tokens = if historical {
+            tokens.saturating_sub(
+                message
+                    .reasoning_content
+                    .as_deref()
+                    .map_or(0, TokenCounter::estimate_tokens),
+            )
+        } else {
+            tokens
         };
         text = text.saturating_add(tokens);
     }
@@ -554,9 +591,17 @@ pub(in crate::client) fn apply(messages: &mut [Message], budget: Budget) -> Resu
         adjustable.push(index);
     }
     if required > input_limit {
-        return Err(image_budget_error(format!(
+        // Images are not the cause when the text alone overflows: every image is
+        // already at its readable minimum and the request still does not fit.
+        // That is a conversation overflow, which the runtime compacts and
+        // retries. Blaming the image would make the failure permanent.
+        return Err(if text > input_limit {
+            conversation_overflow_error(required, input_limit)
+        } else {
+            image_budget_error(format!(
                 "Cannot fit the images and conversation in the model's context window with the requested output reserved ({required} estimated input tokens needed, {input_limit} available). Crop the relevant area, use fewer images, or shorten the conversation."
-            )));
+            ))
+        });
     }
     let mut spare = input_limit - required;
     adjustable.sort_by_key(|&i| images[i].cost - images[i].minimum);
